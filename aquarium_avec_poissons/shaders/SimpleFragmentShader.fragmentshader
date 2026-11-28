@@ -1,0 +1,17 @@
+#version 330 core
+
+in vec2 UV;
+
+uniform sampler2D myTextureSampler;
+uniform vec4 uTint;
+
+out vec4 color;
+
+void main(){
+    vec4 texel = texture(myTextureSampler, UV);
+
+    if (texel.a < 0.1f)
+        discard;
+
+    color = vec4(texel.rgb * uTint.rgb, texel.a * uTint.a);
+}
