@@ -1,133 +1,124 @@
 #include "poisson.h"
-#include "glm/ext/vector_common.hpp"
-#include "iostream"
+#include <cmath>
+#include <cstdlib>
+#include <algorithm>
 
-Poisson::Poisson(glm::vec3 position, glm::vec3 vitesse):position(position), vitesse(vitesse) {
-    if (glm::length(vitesse) > 0.0f) {
+Poisson::Poisson(glm::vec3 position, glm::vec3 vitesse) : position(position), vitesse(vitesse) {
+    if (glm::length(vitesse) > 0.0f)
         this->vitesse = glm::normalize(vitesse) * Poisson::speed;
-    }
+    phase = 6.2831853f * (rand() / float(RAND_MAX));
 }
 
 float Poisson::distance(Poisson poisson){
-    return glm::length(this->position-poisson.position);
+    return glm::length(this->position - poisson.position);
 }
 
 void Poisson::bouger(){
-    this->position+=this->vitesse;
+    this->position += this->vitesse * Poisson::dt;
 }
 
-bool Poisson::operator==(Poisson& poisson){
-    return (this->distance(poisson)==0);
-}
+bool Poisson::operator==(Poisson& poisson){ return this->distance(poisson) == 0; }
+bool Poisson::operator!=(Poisson& poisson){ return !(poisson == *this); }
 
-bool Poisson::operator!=(Poisson& poisson){
-    return !(poisson==*this);
-}
+void Poisson::deplacement(const std::vector<Poisson>& poissons, glm::vec3 dim){
+    glm::vec3 separation(0.0f), alignement(0.0f), cohesion(0.0f);
+    int n = 0;
 
-bool Poisson::eviter_mur(glm::vec3 dimensions_aquarium){
-    float marge = Poisson::boundary_margin;
-    bool mur_detecte = false;
-
-    if (this->position.x <= marge && this->vitesse.x < 0.0f) {
-        this->position.x = marge;
-        this->vitesse.x *= -1.0f;
-        mur_detecte = true;
-    }
-    if (this->position.x >= dimensions_aquarium.x - marge && this->vitesse.x > 0.0f) {
-        this->position.x = dimensions_aquarium.x - marge;
-        this->vitesse.x *= -1.0f;
-        mur_detecte = true;
-    }
-
-    if (this->position.y <= marge && this->vitesse.y < 0.0f) {
-        this->position.y = marge;
-        this->vitesse.y *= -1.0f;
-        mur_detecte = true;
-    }
-    if (this->position.y >= dimensions_aquarium.y - marge && this->vitesse.y > 0.0f) {
-        this->position.y = dimensions_aquarium.y - marge;
-        this->vitesse.y *= -1.0f;
-        mur_detecte = true;
-    }
-
-    if (this->position.z <= marge && this->vitesse.z < 0.0f) {
-        this->position.z = marge;
-        this->vitesse.z *= -1.0f;
-        mur_detecte = true;
-    }
-    if (this->position.z >= dimensions_aquarium.z - marge && this->vitesse.z > 0.0f) {
-        this->position.z = dimensions_aquarium.z - marge;
-        this->vitesse.z *= -1.0f;
-        mur_detecte = true;
-    }
-
-    if (glm::length(this->vitesse) > 0.0f)
-        this->vitesse = glm::normalize(this->vitesse) * Poisson::speed;
-
-    return mur_detecte;
-}
-
-bool Poisson::eviter_poisson(std::vector<Poisson> poissons, glm::vec3 dimensions_aquarium){
-    float dist_min = 2*glm::length(dimensions_aquarium);
-    Poisson poisson_le_plus_proche = poissons[0];
-    for(Poisson poisson : poissons){
-        if(*this!=poisson){
-            float d = this->distance(poisson);
-            if(d<dist_min){
-                dist_min = d;
-                poisson_le_plus_proche = poisson;
-            }
+    for (const Poisson& p : poissons) {
+        glm::vec3 diff = position - p.position;
+        float d = glm::length(diff);
+        if (d < 1e-6f) continue;                          // c'est moi
+        if (d < close_range) separation += diff / (d * d); // plus fort si très proche
+        if (d < far_range) {
+            alignement += p.vitesse;
+            cohesion   += p.position;
+            n++;
         }
     }
-    bool evitement=dist_min<Poisson::close_range;
-    if(evitement){
-        glm::vec3 d_pos = this->position-poisson_le_plus_proche.position;
-        d_pos = glm::normalize(d_pos);
-        d_pos/=4.0f;
-        this->vitesse += d_pos;
-        if (glm::length(this->vitesse) > 0.0f)
-            this->vitesse = glm::normalize(this->vitesse) * Poisson::speed;
-    }
-    return evitement;
-}
 
-void Poisson::aligner(std::vector<Poisson> poissons){
-    glm::vec3 dv = this->vitesse;
-    int n = 1;
-    for (Poisson poisson : poissons){
-        if(poisson!=*this){
-            float d = this->distance(poisson);
-            if(d>Poisson::close_range && d<Poisson::far_range){
-                dv+=poisson.vitesse;
-                n+=1;
-            }
-        }
+    glm::vec3 acc(0.0f);
+    acc += 2.5f * separation;
+    if (n > 0) {
+        alignement /= float(n);
+        cohesion = cohesion / float(n) - position;
+        acc += 1.0f * (alignement - vitesse);
+        acc += 4.0f * separation;
+        acc += 0.05f * cohesion;
     }
-    dv/=n;
-    if (glm::length(dv) > 0.0f)
-        this->vitesse = glm::normalize(dv) * Poisson::speed;
-}
 
-void Poisson::deplacement(std::vector<Poisson> poissons, glm::vec3 dimensions_aquarium){
-    if(!this->eviter_mur(dimensions_aquarium)){
-        if(!this->eviter_poisson(poissons, dimensions_aquarium)){
-            this->aligner(poissons);
-        }
+    // parois : force progressive, pas de rebond brutal
+    const float m = boundary_margin, k = 8.0f;
+    for (int a = 0; a < 3; a++) {
+        if (position[a] < m)               acc[a] += k * (m - position[a]) / m;
+        if (position[a] > dim[a] - m)      acc[a] -= k * (position[a] - (dim[a] - m)) / m;
     }
-    this->bouger();
+
+    // errance lente pour éviter les trajectoires trop régulières
+    phase += dt;
+    acc += 0.4f * glm::vec3(std::sin(phase * 0.7f), 0.3f * std::sin(phase * 0.5f + 1.0f), std::cos(phase * 0.9f));
+
+    vitesse += acc * dt;
+    vitesse.y *= 1.0f - 0.8f * dt; // les poissons restent surtout à l'horizontale
+
+    // vitesse bornée : jamais à l'arrêt, jamais trop rapide
+    float l = glm::length(vitesse);
+    if (l < 1e-5f) vitesse = glm::vec3(speed * 0.5f, 0, 0);
+    else vitesse = vitesse / l * std::clamp(l, 0.5f * speed, speed);
+
+    bouger();
+
+    // sécurité
+    for (int a = 0; a < 3; a++)
+        position[a] = std::clamp(position[a], 0.3f, dim[a] - 0.3f);
 }
 
 std::string Poisson::to_string(){
-    std::string s="Position : ";
-    s+=std::to_string(position.x)+";"+std::to_string(position.y)+";"+std::to_string(position.z)+"\nVitesse : ";
-    s+=std::to_string(vitesse.x)+";"+std::to_string(vitesse.y)+";"+std::to_string(vitesse.z);
+    std::string s = "Position : ";
+    s += std::to_string(position.x) + ";" + std::to_string(position.y) + ";" + std::to_string(position.z) + "\nVitesse : ";
+    s += std::to_string(vitesse.x) + ";" + std::to_string(vitesse.y) + ";" + std::to_string(vitesse.z);
     return s;
 }
 
-glm::vec3 Poisson::get_position(){
-    return this->position;
-}
+glm::vec3 Poisson::get_position() const { return position; }
+glm::vec3 Poisson::get_vitesse() const { return vitesse; }
 
-glm::vec3 Poisson::get_vitesse(){
-    return this->vitesse;
+// ---- géométrie du poisson ----
+void construirePoisson(std::vector<glm::vec3>& v, std::vector<glm::vec2>& uv)
+{
+    auto add = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c) {
+        for (glm::vec3 s : {a, b, c}) {
+            v.push_back(s);
+            uv.push_back(glm::vec2(0.5f + s.x * 0.4f, 0.5f + s.y * 0.4f));
+        }
+    };
+
+    // profil du corps : {x, rayon vertical}
+    const float profil[][2] = {
+        { 0.80f, 0.00f}, { 0.65f, 0.18f}, { 0.40f, 0.34f}, { 0.10f, 0.40f},
+        {-0.20f, 0.32f}, {-0.45f, 0.18f}, {-0.60f, 0.08f}
+    };
+    const int nAnneaux = 7, N = 8;
+    const float aplatissement = 0.55f; // le poisson est plus étroit que haut
+
+    auto pt = [&](int i, int k) {
+        float a = 2.0f * 3.14159265f * k / N;
+        float r = profil[i][1];
+        return glm::vec3(profil[i][0], r * cos(a), r * aplatissement * sin(a));
+    };
+
+    for (int i = 0; i < nAnneaux - 1; i++)
+        for (int k = 0; k < N; k++) {
+            glm::vec3 a = pt(i, k),     b = pt(i, k + 1);
+            glm::vec3 c = pt(i + 1, k), d = pt(i + 1, k + 1);
+            add(a, c, b);
+            add(b, c, d);
+        }
+
+    // nageoire caudale
+    add(glm::vec3(-0.55f, 0, 0), glm::vec3(-1.0f,  0.5f, 0), glm::vec3(-1.0f, -0.5f, 0));
+    // nageoire dorsale
+    add(glm::vec3(0.25f, 0.38f, 0), glm::vec3(-0.2f, 0.34f, 0), glm::vec3(-0.05f, 0.75f, 0));
+    // nageoires pectorales
+    add(glm::vec3(0.3f, -0.1f,  0.15f), glm::vec3(0.0f, -0.1f,  0.15f), glm::vec3(0.1f, -0.4f,  0.5f));
+    add(glm::vec3(0.3f, -0.1f, -0.15f), glm::vec3(0.0f, -0.1f, -0.15f), glm::vec3(0.1f, -0.4f, -0.5f));
 }

@@ -3,7 +3,10 @@
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 #include "glm/glm.hpp"
+#include "glm/gtc/matrix_transform.hpp"
 #include <vector>
+#include <algorithm>
+#include <cmath>
 
 #include <filesystem>
 #include "vertexbuffer.h"
@@ -13,141 +16,121 @@
 #include "camera.h"
 #include "navigationcontrols.h"
 #include "aquarium.h"
-
+#include "poisson.h"
 
 using namespace std;
+
+// =====================================================================
+//  REGLAGES (c'est ici qu'on change la transparence, la taille, etc.)
+// =====================================================================
+const float ALPHA_AQUARIUM = 0.35f;   // transparence de la vitre : 0 = invisible, 1 = opaque
+                                      // plus c'est haut, plus les poissons paraissent troubles
+const float TAILLE_POISSON = 0.3f;    // échelle des poissons
+const float AMPLITUDE_QUEUE = 0.12f;  // ondulation de la queue
+
+const glm::vec3 COULEUR_POISSON(1.0f, 0.45f, 0.05f);        // poisson proche de la caméra
+const glm::vec3 COULEUR_POISSON_LOIN(0.2f, 0.3f, 0.7f);     // teinte bleutée du poisson lointain
+const float FORCE_BRUME = 0.7f;                             // 0 = pas de teinte selon la profondeur
 
 int main()
 {
     std::string path = "/home/garance/Documents/TSI/Garance_Martin_OpenGL_Sujet1/aquarium_avec_poissons/";
-    /////////////////////////Initialisation de GLFW/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+    ///////////////////////// Initialisation de GLFW /////////////////////////
     if(!glfwInit()){
         fprintf(stderr, "Failed to initialize GLFW\n");
         return -1;
     }
-
 
     glfwWindowHint(GLFW_SAMPLES, 4); //antialiasing
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3); //version 3.3
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE); //version core
 
-    // Cull triangles which normal is not towards the camera
-    glEnable(GL_CULL_FACE);
+    ///////////////////////// Ouverture de la fenêtre /////////////////////////
+    int width = 600;
+    int height = 600;
 
-    /////////////////////////Ouverture de la fenêtre/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-    //définition de la taille de la fenêtre
-    int width=600;
-    int height=600;
-
-    //On récupère les dimensions de l'écran pour créer la fenètre
     GLFWmonitor* primary = glfwGetPrimaryMonitor();
-    glfwGetMonitorWorkarea(primary,nullptr,nullptr, &width, &height);
+    glfwGetMonitorWorkarea(primary, nullptr, nullptr, &width, &height);
 
-    //Enfin on crée la fenêtre
-    GLFWwindow* window = glfwCreateWindow(width,height,"OpenGL_API",NULL,NULL);
-    glfwSwapInterval(1);
-    //On vérifie que l'initialisation a bien marché
-    if (window==NULL){
-        fprintf(stderr, "Erreur lors de la création de la fénêtre\n");
+    GLFWwindow* window = glfwCreateWindow(width, height, "OpenGL_API", NULL, NULL);
+    if (window == NULL){
+        fprintf(stderr, "Erreur lors de la création de la fenêtre\n");
         glfwTerminate();
         return -1;
     }
 
-    //Enfin on définit la fenêtre créée comme la fenêtre sur laquelle on va dessiner
     glfwMakeContextCurrent(window);
+    glfwSwapInterval(1);   // après MakeContextCurrent, sinon sans effet
 
-    /////////////////////////Initialisation de GLEW/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-    //Initialisation de GLEW
-    glewExperimental=true;
+    ///////////////////////// Initialisation de GLEW /////////////////////////
+    glewExperimental = true;
     if (glewInit() != GLEW_OK){
         fprintf(stderr, "Erreur lors de l'initialisation de GLEW\n");
         return -1;
     }
 
-    /////////////////////////On crée un Renderer/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
+    ///////////////////////// Renderer, shader, VAO /////////////////////////
     Renderer renderer;
 
-
-    /////////////////////////On crée un Shader/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-    Shader shader(path+"/shaders/SimpleVertexShader.vertexshader", path+"/shaders/SimpleFragmentShader.fragmentshader");
+    Shader shader(path + "/shaders/SimpleVertexShader.vertexshader",
+                  path + "/shaders/SimpleFragmentShader.fragmentshader");
     shader.Bind();
-
-    /////////////////////////On crée un vertex array/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
     VertexArray va;
     va.Bind();
 
-    /////////////////////////On crée la camera et les contrôles/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
+    ///////////////////////// Caméra et contrôles /////////////////////////
     Camera cam(width, height);
     cam.position = glm::vec3(0.0f, 0.0f, 20.0f);
     cam.computeMatrices(width, height);
     NavigationControls controls(window, &cam);
 
-    /////////////////////////Création de l'aquarium à afficher/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-    Poisson::speed = 0.012f;
-    Aquarium aquarium(10, glm::vec3(10.0f, 6.0f, 5.0f));
+    ///////////////////////// Aquarium /////////////////////////
+    Poisson::speed = 1.2f;
+    Aquarium aquarium(50, glm::vec3(10.0f, 6.0f, 5.0f));
     glm::vec3 dimensions = aquarium.get_dimensions();
-
     glm::vec3 demiDimensions = dimensions * 0.5f;
 
-    glm::vec3(-demiDimensions.x, -demiDimensions.y, -demiDimensions.z);
-    glm::vec3(-demiDimensions.x, -demiDimensions.y, demiDimensions.z);
-    glm::vec3(demiDimensions.x, demiDimensions.y, -demiDimensions.z);
-
+    // 36 sommets (12 triangles), correspondant aux 36 UV ci-dessous
     vector<glm::vec3> g_vertex_buffer_data = {
-        glm::vec3(-demiDimensions.x, -demiDimensions.y, -demiDimensions.z),
-        glm::vec3(-demiDimensions.x, -demiDimensions.y, demiDimensions.z),
-        glm::vec3(-demiDimensions.x, demiDimensions.y, demiDimensions.z),
-        glm::vec3(demiDimensions.x, demiDimensions.y, -demiDimensions.z),
-        glm::vec3(-demiDimensions.x, -demiDimensions.y, -demiDimensions.z),
-        glm::vec3(-demiDimensions.x, demiDimensions.y, -demiDimensions.z),
-        glm::vec3(demiDimensions.x, -demiDimensions.y, demiDimensions.z),
-        glm::vec3(-demiDimensions.x, -demiDimensions.y, -demiDimensions.z),
-        glm::vec3(demiDimensions.x, -demiDimensions.y, -demiDimensions.z),
-        glm::vec3(-demiDimensions.x,-demiDimensions.y,-demiDimensions.z), // triangle 1 : begin
+        glm::vec3(-demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
         glm::vec3(-demiDimensions.x,-demiDimensions.y, demiDimensions.z),
-        glm::vec3(-demiDimensions.x, demiDimensions.y, demiDimensions.z), // triangle 1 : end
-        glm::vec3(demiDimensions.x, demiDimensions.y,-demiDimensions.z), // triangle 2 : begin
+        glm::vec3(-demiDimensions.x, demiDimensions.y, demiDimensions.z),
+        glm::vec3( demiDimensions.x, demiDimensions.y,-demiDimensions.z),
         glm::vec3(-demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
-        glm::vec3(-demiDimensions.x, demiDimensions.y,-demiDimensions.z), // triangle 2 : end
-        glm::vec3(demiDimensions.x,-demiDimensions.y, demiDimensions.z),
+        glm::vec3(-demiDimensions.x, demiDimensions.y,-demiDimensions.z),
+        glm::vec3( demiDimensions.x,-demiDimensions.y, demiDimensions.z),
         glm::vec3(-demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
-        glm::vec3(demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
-        glm::vec3(demiDimensions.x, demiDimensions.y,-demiDimensions.z),
-        glm::vec3(demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
+        glm::vec3( demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
+        glm::vec3( demiDimensions.x, demiDimensions.y,-demiDimensions.z),
+        glm::vec3( demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
         glm::vec3(-demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
         glm::vec3(-demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
         glm::vec3(-demiDimensions.x, demiDimensions.y, demiDimensions.z),
         glm::vec3(-demiDimensions.x, demiDimensions.y,-demiDimensions.z),
-        glm::vec3(demiDimensions.x,-demiDimensions.y, demiDimensions.z),
+        glm::vec3( demiDimensions.x,-demiDimensions.y, demiDimensions.z),
         glm::vec3(-demiDimensions.x,-demiDimensions.y, demiDimensions.z),
         glm::vec3(-demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
         glm::vec3(-demiDimensions.x, demiDimensions.y, demiDimensions.z),
         glm::vec3(-demiDimensions.x,-demiDimensions.y, demiDimensions.z),
-        glm::vec3(demiDimensions.x,-demiDimensions.y, demiDimensions.z),
-        glm::vec3(demiDimensions.x, demiDimensions.y, demiDimensions.z),
-        glm::vec3(demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
-        glm::vec3(demiDimensions.x, demiDimensions.y,-demiDimensions.z),
-        glm::vec3(demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
-        glm::vec3(demiDimensions.x, demiDimensions.y, demiDimensions.z),
-        glm::vec3(demiDimensions.x,-demiDimensions.y, demiDimensions.z),
-        glm::vec3(demiDimensions.x, demiDimensions.y, demiDimensions.z),
-        glm::vec3(demiDimensions.x, demiDimensions.y,-demiDimensions.z),
+        glm::vec3( demiDimensions.x,-demiDimensions.y, demiDimensions.z),
+        glm::vec3( demiDimensions.x, demiDimensions.y, demiDimensions.z),
+        glm::vec3( demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
+        glm::vec3( demiDimensions.x, demiDimensions.y,-demiDimensions.z),
+        glm::vec3( demiDimensions.x,-demiDimensions.y,-demiDimensions.z),
+        glm::vec3( demiDimensions.x, demiDimensions.y, demiDimensions.z),
+        glm::vec3( demiDimensions.x,-demiDimensions.y, demiDimensions.z),
+        glm::vec3( demiDimensions.x, demiDimensions.y, demiDimensions.z),
+        glm::vec3( demiDimensions.x, demiDimensions.y,-demiDimensions.z),
         glm::vec3(-demiDimensions.x, demiDimensions.y,-demiDimensions.z),
-        glm::vec3(demiDimensions.x, demiDimensions.y, demiDimensions.z),
+        glm::vec3( demiDimensions.x, demiDimensions.y, demiDimensions.z),
         glm::vec3(-demiDimensions.x, demiDimensions.y,-demiDimensions.z),
         glm::vec3(-demiDimensions.x, demiDimensions.y, demiDimensions.z),
-        glm::vec3(demiDimensions.x, demiDimensions.y, demiDimensions.z),
+        glm::vec3( demiDimensions.x, demiDimensions.y, demiDimensions.z),
         glm::vec3(-demiDimensions.x, demiDimensions.y, demiDimensions.z),
-        glm::vec3(demiDimensions.x,-demiDimensions.y, demiDimensions.z)
+        glm::vec3( demiDimensions.x,-demiDimensions.y, demiDimensions.z)
     };
 
     vector<glm::vec2> g_uv_buffer_data = {
@@ -189,148 +172,128 @@ int main()
         glm::vec2(0.667979f, 1.0f-0.335851f)
     };
 
-    Object o(g_vertex_buffer_data, g_uv_buffer_data, path+"/textures/eau.jpg");
+    Object o(g_vertex_buffer_data, g_uv_buffer_data, path + "/textures/eau.jpg");
 
-    /////////////////////////Création des poissons/////////////////////////////////////////////////////////////////
-
-    // construite uniquement à partir de triangles
-    vector<glm::vec3> poisson_vertices = {
-        // Corps - quatre faces devant
-        glm::vec3( 0.8f, 0.0f, 0.0f), glm::vec3( 0.0f, 0.45f, 0.0f), glm::vec3( 0.0f, 0.0f, 0.45f),
-        glm::vec3( 0.8f, 0.0f, 0.0f), glm::vec3( 0.0f, 0.0f, 0.45f), glm::vec3( 0.0f,-0.45f, 0.0f),
-        glm::vec3( 0.8f, 0.0f, 0.0f), glm::vec3( 0.0f,-0.45f, 0.0f), glm::vec3( 0.0f, 0.0f,-0.45f),
-        glm::vec3( 0.8f, 0.0f, 0.0f), glm::vec3( 0.0f, 0.0f,-0.45f), glm::vec3( 0.0f, 0.45f, 0.0f),
-
-        // Corps - quatre faces derrière
-        glm::vec3(-0.6f, 0.0f, 0.0f), glm::vec3( 0.0f, 0.0f, 0.45f), glm::vec3( 0.0f, 0.45f, 0.0f),
-        glm::vec3(-0.6f, 0.0f, 0.0f), glm::vec3( 0.0f,-0.45f, 0.0f), glm::vec3( 0.0f, 0.0f, 0.45f),
-        glm::vec3(-0.6f, 0.0f, 0.0f), glm::vec3( 0.0f, 0.0f,-demiDimensions.z), glm::vec3( 0.0f,-0.45f, 0.0f),
-        glm::vec3(-0.6f, 0.0f, 0.0f), glm::vec3( 0.0f, 0.45f, 0.0f), glm::vec3( 0.0f, 0.0f,-demiDimensions.z),
-
-        // Nageoire caudale
-        glm::vec3(-0.55f, 0.0f, 0.0f), glm::vec3(-0.9f, 0.55f, 0.0f), glm::vec3(-0.9f,-0.55f, 0.0f),
-        glm::vec3(-0.55f, 0.0f, 0.0f), glm::vec3(-0.9f,-0.55f, 0.0f), glm::vec3(-0.9f, 0.55f, 0.0f)
-    };
-
+    ///////////////////////// Poissons /////////////////////////
+    vector<glm::vec3> poisson_vertices;
     vector<glm::vec2> poisson_uvs;
-    for (glm::vec3 sommet : poisson_vertices) {
-        poisson_uvs.push_back(glm::vec2(
-            0.5f + sommet.x * 0.25f,
-            0.5f + sommet.y * 0.25f
-        ));
-    }
+    construirePoisson(poisson_vertices, poisson_uvs);
 
     vector<Object*> poissons_objets;
-    vector<Poisson> poissons = aquarium.get_poissons();
-
-    for (Poisson &poisson : poissons) {
-        Object* poissonObjet = new Object(
-            poisson_vertices,
-            poisson_uvs,
-            path + "/textures/t0010_0.png"
-        );
-
-        poissonObjet->position = poisson.get_position() - demiDimensions;
-        poissons_objets.push_back(poissonObjet);
+    {
+        const auto& poissonsInit = aquarium.get_poissons();
+        for (size_t i = 0; i < poissonsInit.size(); i++) {
+            poissons_objets.push_back(new Object(
+                poisson_vertices,
+                poisson_uvs,
+                path + "/textures/t0010_0.png"
+            ));
+        }
     }
 
-    /////////////////////////Création de la matrice MVP/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+    // direction lissée de chaque poisson (évite les virages brusques)
+    vector<glm::vec3> directions(poissons_objets.size(), glm::vec3(1, 0, 0));
 
-    cam.computeMatrices(width, height);
-    glm::mat4 m = o.getModelMatrix();
-    glm::mat4 v = cam.getViewMatrix();
-    glm::mat4 p = cam.getProjectionMatrix();
-
-    glm::mat4 mvp = p*v*m;
-
-    shader.setUniformMat4f("MVP", mvp);
-
-
-    /////////////////////////Boucle de rendu/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-
-    // Assure que l'on peut capturer les touche de clavier
+    ///////////////////////// Etat OpenGL /////////////////////////
     glfwSetInputMode(window, GLFW_STICKY_KEYS, GL_TRUE);
-
-    //On indique la couleur de fond
     glClearColor(0.0f, 0.0f, 0.4f, 0.0f);
-
-    //On autorise les tests de profondeur
 
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
-
+    glEnable(GL_CULL_FACE);   // après la création du contexte
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_TRUE);
-
-    shader.setUniform4f("uTint", 1.0f, 1.0f, 1.0f, 0.35f);
-
 
     float lastTime = glfwGetTime();
     float currentTime, deltaTime;
 
+    ///////////////////////// Boucle de rendu /////////////////////////
     while(glfwGetKey(window, GLFW_KEY_ESCAPE) != GLFW_PRESS && !glfwWindowShouldClose(window)){
 
         currentTime = glfwGetTime();
-        deltaTime = currentTime-lastTime;
+        deltaTime = currentTime - lastTime;
         lastTime = currentTime;
 
-        o.rotationAngles.y=currentTime;
-
-        //o.position.x=-2;
+        // l'aquarium tourne ; les poissons suivent sa rotation (voir plus bas)
+        o.rotationAngles.y = currentTime;
 
         controls.update(deltaTime, &shader);
         cam.computeMatrices(width, height);
-        m = o.getModelMatrix();
-        v = cam.getViewMatrix();
-        p = cam.getProjectionMatrix();
+        glm::mat4 modeleAquarium = o.getModelMatrix();
+        glm::mat4 v = cam.getViewMatrix();
+        glm::mat4 p = cam.getProjectionMatrix();
 
-        mvp = p*v*m;
-        shader.setUniformMat4f("MVP", mvp);
-
-        ////////////////On commence par vider les buffers///////////////
         renderer.Clear();
-        glDepthMask(GL_TRUE);
-        shader.setUniform4f("uTint", 1.0f, 1.0f, 1.0f, 0.35f);
-        renderer.Draw(va, o, shader);
 
+        // ---- mise à jour de la simulation ----
+        Poisson::dt = std::min(deltaTime, 0.05f);
         aquarium.update();
-        poissons = aquarium.get_poissons();
+        const auto& poissons = aquarium.get_poissons();   // référence : pas de copie
 
-        glDepthMask(GL_FALSE);
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_CULL_FACE);
-        for (int i = 0; i < poissons_objets.size(); i++) {
-            poissons_objets[i]->position = poissons[i].get_position() - demiDimensions;
+        // ---- 1) poissons : opaques, avec test de profondeur ----
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_CULL_FACE);   // les nageoires n'ont qu'une face
 
-            glm::vec3 vitesse = poissons[i].get_vitesse();
-            float longueurXZ = glm::length(glm::vec2(vitesse.x, vitesse.z));
-            poissons_objets[i]->rotationAngles.y = -glm::atan(vitesse.z, vitesse.x);
-            poissons_objets[i]->rotationAngles.x = glm::atan(-vitesse.y, longueurXZ);
+        glm::vec3 centreMonde = glm::vec3(modeleAquarium[3]);
+        float rayon = glm::length(demiDimensions);
 
-            shader.setUniform4f("uTint", 1.0f, 0.45f, 0.05f, 0.75f);
-            m = poissons_objets[i]->getModelMatrix();
-            mvp = p*v*m;
-            shader.setUniformMat4f("MVP", mvp);
+        for (size_t i = 0; i < poissons_objets.size(); i++) {
+            // direction lissée
+            glm::vec3 vit = poissons[i].get_vitesse();
+            if (glm::length(vit) > 1e-5f) {
+                float t = 1.0f - std::exp(-4.0f * deltaTime);
+                directions[i] = glm::normalize(glm::mix(directions[i], glm::normalize(vit), t));
+            }
+            glm::vec3 d = directions[i];
+            float yaw   = -std::atan2(d.z, d.x);
+            float pitch =  std::atan2(d.y, glm::length(glm::vec2(d.x, d.z)));
+
+            glm::vec3 posLocale = poissons[i].get_position() - demiDimensions;
+
+            glm::mat4 mp = glm::translate(glm::mat4(1.0f), posLocale)
+                         * glm::rotate(glm::mat4(1.0f), yaw,   glm::vec3(0, 1, 0))
+                         * glm::rotate(glm::mat4(1.0f), pitch, glm::vec3(0, 0, 1))
+                         * glm::scale(glm::mat4(1.0f), glm::vec3(TAILLE_POISSON));
+
+            // teinte selon la profondeur : 0 = côté caméra, 1 = côté opposé
+            glm::vec3 posMonde = glm::vec3(modeleAquarium * glm::vec4(posLocale, 1.0f));
+            float f = glm::clamp(0.5f + (glm::length(posMonde - cam.position)
+                                       - glm::length(centreMonde - cam.position)) / (2.0f * rayon),
+                                 0.0f, 1.0f);
+            glm::vec3 couleur = glm::mix(COULEUR_POISSON, COULEUR_POISSON_LOIN, FORCE_BRUME * f);
+
+            shader.setUniform4f("uTint", couleur.r, couleur.g, couleur.b, 1.0f);
+            shader.setUniform4f("uAnim", currentTime, AMPLITUDE_QUEUE, i * 1.7f, 0.0f);
+            shader.setUniformMat4f("MVP", p * v * modeleAquarium * mp);
             renderer.Draw(va, *poissons_objets[i], shader);
         }
-        glEnable(GL_DEPTH_TEST);
+
+        // ---- 2) aquarium transparent, dessiné en dernier ----
+        glDepthMask(GL_FALSE);          // la vitre ne doit pas masquer ce qui est derrière
         glEnable(GL_CULL_FACE);
+
+        shader.setUniform4f("uTint", 1.0f, 1.0f, 1.0f, ALPHA_AQUARIUM);
+        shader.setUniform4f("uAnim", 0.0f, 0.0f, 0.0f, 0.0f);   // pas d'ondulation sur la vitre
+        shader.setUniformMat4f("MVP", p * v * modeleAquarium);
+
+        glCullFace(GL_FRONT);           // d'abord les faces du fond
+        renderer.Draw(va, o, shader);
+        glCullFace(GL_BACK);            // puis les faces avant, par-dessus les poissons
+        renderer.Draw(va, o, shader);
+
         glDepthMask(GL_TRUE);
 
-        ////////////////Partie rafraichissement de l'image et des évènements///////////////
-        //Swap buffers : frame refresh
+        ///////////////////////// Rafraîchissement /////////////////////////
         glfwSwapBuffers(window);
-        //get the events
         glfwPollEvents();
     }
+
     for (Object* poissonObjet : poissons_objets) {
         delete poissonObjet;
     }
 
     glfwTerminate();
-
 
     return 0;
 }

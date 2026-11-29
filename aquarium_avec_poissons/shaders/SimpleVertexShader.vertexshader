@@ -2,12 +2,16 @@
 layout(location = 0) in vec3 vertexPosition_modelspace;
 layout(location = 1) in vec2 vertexUV;
 
-
 out vec2 UV;
 
 uniform mat4 MVP;
+uniform vec4 uAnim; // x = temps, y = amplitude, z = déphasage du poisson
 
 void main(){
-    gl_Position = MVP*vec4(vertexPosition_modelspace,1);
+    vec3 pos = vertexPosition_modelspace;
+    float w = clamp((0.3 - pos.x) / 0.9, 0.0, 1.0); // 0 à l'avant, 1 au bout de la queue
+    pos.z += sin(uAnim.x * 8.0 - pos.x * 5.0 + uAnim.z) * uAnim.y * w * w;
+
+    gl_Position = MVP * vec4(pos, 1);
     UV = vertexUV;
 }
