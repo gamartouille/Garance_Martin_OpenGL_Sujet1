@@ -1,9 +1,11 @@
 #version 330 core
 
 in vec2 UV;
+in vec3 localPosition;
 
 uniform sampler2D myTextureSampler;
 uniform vec4 uTint;
+uniform vec4 uAnim;
 
 out vec4 color;
 
@@ -12,6 +14,27 @@ void main(){
 
     if (texel.a < 0.1f)
         discard;
+
+    // uAnim.w = 1 uniquement pour les faces de l'aquarium.
+    if (uAnim.w > 0.5f) {
+        // Face avant entièrement ouverte : aucune vitre visible.
+        if (localPosition.z > 2.25f)
+            discard;
+
+        bool faceLaterale = abs(localPosition.x) > 4.75f;
+        bool faceArriere = localPosition.z < -2.25f;
+        bool fond = localPosition.y < -2.75f;
+
+        if (faceLaterale || faceArriere || fond) {
+            vec3 verreBouteille = vec3(0.055f, 0.18f, 0.075f);
+            vec3 base = texel.rgb * uTint.rgb;
+
+            // Teinte sombre verte réaliste, tout en conservant subtilement la texture eau.
+            vec3 mixGlass = mix(base, verreBouteille, 0.72f);
+            color = vec4(mixGlass, uTint.a * 0.88f);
+            return;
+        }
+    }
 
     color = vec4(texel.rgb * uTint.rgb, texel.a * uTint.a);
 }

@@ -25,6 +25,8 @@ public:
 
     void Bind(Shader *shader);
 
+    void lookAt(glm::vec3 target, glm::vec3 up);
+
 private:
     float FoV;
     glm::mat4 viewMatrix;

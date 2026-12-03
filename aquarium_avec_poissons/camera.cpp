@@ -57,4 +57,9 @@ void Camera::Bind(Shader *shader)
     shader->setUniform3fv("camPosition", position);
 }
 
+void Camera::lookAt(glm::vec3 target, glm::vec3 up)
+{
+    viewMatrix = glm::lookAt(position, target, up);
+}
+
 

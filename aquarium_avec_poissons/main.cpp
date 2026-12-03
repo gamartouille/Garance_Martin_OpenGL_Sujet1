@@ -7,6 +7,7 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <random>
 
 #include <filesystem>
 #include "vertexbuffer.h"
@@ -31,6 +32,8 @@ const float AMPLITUDE_QUEUE = 0.12f;  // ondulation de la queue
 const glm::vec3 COULEUR_POISSON(1.0f, 0.45f, 0.05f);        // poisson proche de la caméra
 const glm::vec3 COULEUR_POISSON_LOIN(0.2f, 0.3f, 0.7f);     // teinte bleutée du poisson lointain
 const float FORCE_BRUME = 0.7f;                             // 0 = pas de teinte selon la profondeur
+
+const int NBR_POISSONS=100;
 
 int main()
 {
@@ -83,13 +86,16 @@ int main()
 
     ///////////////////////// Caméra et contrôles /////////////////////////
     Camera cam(width, height);
-    cam.position = glm::vec3(0.0f, 0.0f, 20.0f);
+    cam.position = glm::vec3(13.0f, 9.0f, 18.0f);
+    glm::vec3 directionInitiale = glm::normalize(glm::vec3(0.0f) - cam.position);
+    cam.horizontalAngle = std::atan2(directionInitiale.x, directionInitiale.z);
+    cam.verticalAngle = std::asin(directionInitiale.y);
     cam.computeMatrices(width, height);
     NavigationControls controls(window, &cam);
 
     ///////////////////////// Aquarium /////////////////////////
     Poisson::speed = 1.2f;
-    Aquarium aquarium(50, glm::vec3(10.0f, 6.0f, 5.0f));
+    Aquarium aquarium(NBR_POISSONS, glm::vec3(10.0f, 6.0f, 5.0f));
     glm::vec3 dimensions = aquarium.get_dimensions();
     glm::vec3 demiDimensions = dimensions * 0.5f;
 
@@ -207,6 +213,11 @@ int main()
     float lastTime = glfwGetTime();
     float currentTime, deltaTime;
 
+    bool suiviPoisson = false;
+    bool ctrlPrecedent = false;
+    size_t poissonSuivi = 0;
+    std::mt19937 generateurAleatoire(std::random_device{}());
+
     ///////////////////////// Boucle de rendu /////////////////////////
     while(glfwGetKey(window, GLFW_KEY_ESCAPE) != GLFW_PRESS && !glfwWindowShouldClose(window)){
 
@@ -215,20 +226,50 @@ int main()
         lastTime = currentTime;
 
         // l'aquarium tourne ; les poissons suivent sa rotation (voir plus bas)
-        o.rotationAngles.y = currentTime;
-
-        controls.update(deltaTime, &shader);
-        cam.computeMatrices(width, height);
+        o.rotationAngles.y = 0.0f;
         glm::mat4 modeleAquarium = o.getModelMatrix();
-        glm::mat4 v = cam.getViewMatrix();
-        glm::mat4 p = cam.getProjectionMatrix();
-
-        renderer.Clear();
 
         // ---- mise à jour de la simulation ----
         Poisson::dt = std::min(deltaTime, 0.05f);
         aquarium.update();
-        const auto& poissons = aquarium.get_poissons();   // référence : pas de copie
+        const auto& poissons = aquarium.get_poissons();
+
+        // Ctrl gauche ou droit : bascule entre les commandes normales et le suivi.
+        bool ctrlActuel = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS
+                       || glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+        if (ctrlActuel && !ctrlPrecedent) {
+            suiviPoisson = !suiviPoisson;
+            if (suiviPoisson && !poissons.empty()) {
+                std::uniform_int_distribution<size_t> choixPoisson(0, poissons.size() - 1);
+                poissonSuivi = choixPoisson(generateurAleatoire);
+            }
+        }
+        ctrlPrecedent = ctrlActuel;
+
+        if (suiviPoisson && poissonSuivi < poissons.size()) {
+            glm::vec3 posLocale = poissons[poissonSuivi].get_position() - demiDimensions;
+            glm::vec3 posPoisson = glm::vec3(modeleAquarium * glm::vec4(posLocale, 1.0f));
+
+            glm::vec3 directionPoisson = poissons[poissonSuivi].get_vitesse();
+            if (glm::length(directionPoisson) > 1e-5f) {
+                directionPoisson = glm::normalize(glm::mat3(modeleAquarium) * directionPoisson);
+            } else {
+                directionPoisson = glm::normalize(glm::mat3(modeleAquarium) * glm::vec3(1, 0, 0));
+            }
+
+            glm::vec3 hautPoisson = glm::normalize(glm::mat3(modeleAquarium) * glm::vec3(0, 1, 0));
+            cam.position = posPoisson - directionPoisson * 1.2f + hautPoisson * 0.35f;
+            cam.computeMatrices(width, height);
+            cam.lookAt(posPoisson + directionPoisson * 2.0f, hautPoisson);
+        } else {
+            controls.update(deltaTime, &shader);
+            cam.computeMatrices(width, height);
+        }
+
+        glm::mat4 v = cam.getViewMatrix();
+        glm::mat4 p = cam.getProjectionMatrix();
+
+        renderer.Clear();
 
         // ---- 1) poissons : opaques, avec test de profondeur ----
         glEnable(GL_DEPTH_TEST);
@@ -274,7 +315,7 @@ int main()
         glEnable(GL_CULL_FACE);
 
         shader.setUniform4f("uTint", 1.0f, 1.0f, 1.0f, ALPHA_AQUARIUM);
-        shader.setUniform4f("uAnim", 0.0f, 0.0f, 0.0f, 0.0f);   // pas d'ondulation sur la vitre
+        shader.setUniform4f("uAnim", 0.0f, 0.0f, 0.0f, 1.0f);   // rendu spécial verre bouteille
         shader.setUniformMat4f("MVP", p * v * modeleAquarium);
 
         glCullFace(GL_FRONT);           // d'abord les faces du fond
